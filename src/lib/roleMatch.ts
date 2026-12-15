@@ -13,6 +13,21 @@ const SENIOR_TITLE_RE = /\b(principal|staff|head\s+of|vp|vice\s+president|direct
 // full-stack coding role that diverges from a GTM-lean profile (E1).
 const HEAVY_CODING_RE = /\b(react|typescript|node\.?js|golang|full-?stack|ci\/cd|kubernetes|distributed systems|leetcode)\b/i;
 const LEADERSHIP_RE = new RegExp(`\\b(${config.leadershipMarkers.join("|")})\\b`, "i");
+const escapeRe = (term: string) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const wordsRe = (terms: readonly string[], flags = "i") => new RegExp(`(?<![\\w-])(?:${terms.map(escapeRe).join("|")})(?![\\w-])`, flags);
+const POST_SALES_TITLE_RE = wordsRe(config.postSales.titleMarkers);
+const PRE_CUES_RE = wordsRe(config.postSales.preSalesCues, "gi");
+const POST_CUES_RE = wordsRe(config.postSales.postSalesCues, "gi");
+
+/** Post-sales work under a pre-sales title: an explicit title marker, or a JD that is
+ *  almost all delivery/onboarding language with no selling motion. */
+export function isPostSales(job: Pick<JobPosting, "title" | "descriptionText">): boolean {
+  if (POST_SALES_TITLE_RE.test(job.title)) return true;
+  const jd = job.descriptionText ?? "";
+  const post = jd.match(POST_CUES_RE)?.length ?? 0;
+  const pre = jd.match(PRE_CUES_RE)?.length ?? 0;
+  return post >= config.postSales.jdMinPostCues && pre <= config.postSales.jdMaxPreCues;
+}
 
 /**
  * Return the best target-role match for a single posting, or null.
@@ -28,6 +43,7 @@ export function matchJob(job: JobPosting, profile?: SearchProfile): RoleMatch | 
   if (config.excludeTitles.some((x) => title.includes(x))) return null;
   if (profile?.excludedKeywords.some((keyword) => title.includes(keyword.toLowerCase()))) return null;
   if (!inLocationScope(job)) return null;
+  if (isPostSales(job)) return null;
   if (!matchesLocationPreference(job, profile)) return null;
   if (!matchesExperiencePreference(job, profile)) return null;
 

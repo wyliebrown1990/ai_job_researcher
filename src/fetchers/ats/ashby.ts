@@ -13,6 +13,10 @@ interface AshbyJob {
   team?: string;
   employmentType?: string;
   isRemote?: boolean;
+  /** "OnSite" | "Hybrid" | "Remote". Ashby sets isRemote on hybrid roles too, so this wins. */
+  workplaceType?: string | null;
+  secondaryLocations?: { location?: string }[];
+  address?: { postalAddress?: { addressCountry?: string } };
   publishedAt?: string;
   publishedDate?: string;
   jobUrl?: string;
@@ -20,21 +24,24 @@ interface AshbyJob {
   descriptionPlain?: string;
   descriptionHtml?: string;
 }
-interface AshbyResponse {
+export interface AshbyResponse {
   jobs?: AshbyJob[];
 }
 
 export async function fetchAshby(slug: string): Promise<JobPosting[]> {
   const url = `https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(slug)}?includeCompensation=false`;
-  const data = await fetchJson<AshbyResponse>(url);
-  const retrievedAt = nowIso();
-  const jobs = data.jobs ?? [];
-  return jobs.map((j, i): JobPosting => ({
+  return mapAshby(slug, await fetchJson<AshbyResponse>(url));
+}
+
+export function mapAshby(slug: string, data: AshbyResponse, retrievedAt = nowIso()): JobPosting[] {
+  return (data.jobs ?? []).map((j, i): JobPosting => ({
     externalId: j.id ?? `${slug}:${i}`,
     title: j.title ?? "",
     team: j.team ?? j.department,
-    location: j.location ?? "",
-    isRemote: j.isRemote,
+    // Secondary locations matter: "San Francisco" + "New York City" is an NYC role.
+    location: [j.location, ...(j.secondaryLocations ?? []).map((s) => s.location)].filter(Boolean).join("; "),
+    isRemote: j.workplaceType ? j.workplaceType === "Remote" : j.isRemote,
+    country: j.address?.postalAddress?.addressCountry || undefined,
     employmentType: j.employmentType,
     publishedDate: isoDate(j.publishedAt ?? j.publishedDate),
     url: j.jobUrl ?? j.applyUrl ?? "",

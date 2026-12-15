@@ -128,6 +128,8 @@ export interface JobPosting {
   team?: string;
   location: string;
   isRemote?: boolean;
+  /** Country of the primary location, when the ATS states it ("United States", "US"). */
+  country?: string;
   employmentType?: string;
   /** ISO date the posting was published, if the ATS provides it. */
   publishedDate?: string;
@@ -243,8 +245,10 @@ export interface Company {
   careersUrl?: string;
   /** A recognised ATS we have no reader for (e.g. "bamboohr"), so roles stay manual. */
   unsupportedAts?: string;
+  /** Archived as a second record of this company (a redirect alias or a namesake domain). */
+  duplicateOf?: string;
   /** How the canonical domain was established (stage-2 resolver), for auditability. */
-  domainSource?: { method: DomainMethod; confidence: number; evidenceUrl?: string };
+  domainSource?: { method: DomainMethod; confidence: number; evidenceUrl?: string; auditedAt?: string };
   openRolesCount?: number;
   /** Open-roles count at the previous run, for hiring-velocity delta. */
   priorOpenRolesCount?: number;

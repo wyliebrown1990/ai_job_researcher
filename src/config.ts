@@ -76,6 +76,34 @@ export const config = {
     ],
   } satisfies Record<TargetRole, string[]>,
 
+  /** Pre-sales only: a family title doing post-sales work is out. Titles are checked
+   *  for explicit markers; the JD check drops postings whose description is clearly
+   *  post-sales (many delivery cues, at most one selling cue). Thresholds were set
+   *  against live boards so pre-sales roles with some onboarding language survive. */
+  postSales: {
+    titleMarkers: [
+      "post-sales", "post sales", "postsales", "implementation", "onboarding", "delivery",
+      "deployment", "integration", "integrations", "professional services", "customer success",
+      "support", "technical account", "adoption", "renewal", "retention",
+    ],
+    preSalesCues: [
+      "pre-sales", "presales", "pre sales", "demo", "demos", "proof of concept", "proofs of concept",
+      "poc", "pocs", "pilot", "pilots", "technical discovery", "discovery call", "discovery calls",
+      "rfp", "rfps", "rfi", "rfis", "technical win", "sales cycle", "sales cycles", "prospect",
+      "prospects", "account executive", "account executives", "ae", "aes", "close deals",
+      "deal cycle", "deal cycles", "quota", "evaluation", "evaluations", "pipeline",
+    ],
+    postSalesCues: [
+      "post-sales", "postsales", "post sales", "implementation", "implementations", "onboarding",
+      "go-live", "customer success", "support ticket", "support tickets", "deployment", "deployments",
+      "ongoing support", "renewal", "renewals", "adoption", "professional services", "delivery",
+      "integration", "integrations", "onboard", "troubleshoot", "troubleshooting", "customer support",
+      "technical support", "tickets", "escalation", "escalations", "bugs", "configuration", "configurations",
+    ],
+    jdMinPostCues: 4,
+    jdMaxPreCues: 1,
+  },
+
   /** A title that matches any pre-sales family AND carries one of these markers is a
    *  leadership role ("Director of Sales Engineering", "Solutions Consulting Manager").
    *  "Lead", "staff" and "principal" stay IC: they are senior individual-contributor
@@ -100,6 +128,13 @@ export const config = {
       "australia", "sydney", "melbourne", "new zealand", "korea", "seoul", "china", "hong kong",
       "canada", "toronto", "vancouver", "montreal", "latam", "latin america", "mexico", "brazil",
       "sao paulo", "argentina", "colombia", "dubai", "uae", "middle east", "africa",
+      "mena", "ksa", "saudi arabia", "riyadh", "qatar", "turkey", "istanbul", "greece", "athens",
+      "austria", "vienna", "belgium", "brussels", "czech republic", "prague", "romania",
+      "bucharest", "hungary", "budapest", "ukraine", "estonia", "lithuania", "scotland",
+      "edinburgh", "manchester", "philippines", "manila", "vietnam", "indonesia", "jakarta",
+      "malaysia", "thailand", "bangkok", "taiwan", "chile", "santiago", "peru", "costa rica",
+      "nigeria", "lagos", "kenya", "nairobi", "south africa", "egypt", "cairo", "pakistan",
+      "anz", "apj", "dach", "nordics", "benelux", "uk&i", "uki",
     ],
     usQualifiers: ["us", "usa", "u.s.", "united states", "americas", "amer", "north america", "new york", "nyc"],
   },
@@ -115,6 +150,8 @@ export const config = {
     "accountant", "controller", "bookkeep", "payroll", "finance",
     "people partner", "people ops", "office manager", "executive assistant", "events", "event ",
     "product manager", "product management", "forward deployed", "forward-deployed",
+    // Internal GTM systems/ops roles that carry a "pre-sales" tag but don't sell.
+    "business systems", "analyst", "sales operations", "revenue operations", "revops",
   ],
 
   /** Stage 2-4: resolving discovered names to verified domains and careers boards.

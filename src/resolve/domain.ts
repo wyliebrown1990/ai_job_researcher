@@ -71,6 +71,18 @@ const STOPWORDS = new Set([
   "million", "billion", "using", "based", "helps", "helping", "provides", "across", "through", "into", "with",
   "from", "that", "this", "artificial", "intelligence", "solution", "solutions", "leading", "founded",
   "announced", "investors", "venture", "capital", "seed", "enterprise", "enterprises",
+  // Generic business vocabulary: any company's homepage has these, so they say nothing
+  // about whose site it is (an ERP consultancy "matches" an AI finance startup on them).
+  "finance", "financial", "accounting", "sales", "operations", "workflow", "workflows",
+  "automate", "automates", "automated", "automating", "automation", "agent", "agents", "agentic",
+  "software", "teams", "business", "businesses", "customer", "customers", "powered", "native",
+  "tools", "management", "manage", "process", "processes", "service", "services", "digital",
+  "product", "products", "models", "insights", "analytics", "cloud", "systems", "system",
+  "technology", "unifies", "unifying", "unified", "single", "modern", "first", "world",
+  "power", "powering", "powers", "turns", "data", "operating",
+  // Site boilerplate every homepage carries ("All rights reserved", cookie banners).
+  "rights", "reserved", "privacy", "policy", "terms", "cookies", "copyright", "contact",
+  "learn", "started", "request", "partners", "partner", "industry", "industries", "trusted", "scale",
 ]);
 
 /** Titles that say nothing about whose site it is (common on JS-rendered pages). */
@@ -122,10 +134,24 @@ export function hostMatchesName(domain: string, name: string): boolean {
   return nameSlugs(name).map((slug) => slug.replace(/-/g, "")).some((slug) =>
     label === slug
     || label.replace(/^(get|try|use|join|with|go|hello|meet)/, "") === slug
-    || label.replace(/(ai|hq|app|labs|inc|io)$/, "") === slug);
+    || label.replace(/(ai|hq|app|labs|inc|io|tech)$/, "") === slug);
 }
 
-function contextKeywords(input: ResolveInput): string[] {
+/** Whole-word forms of a story keyword: plural/singular, and "deploying" → deploy,
+ *  deploys, deployment. Substring matching let "sales" hide inside "wholesale", and
+ *  looser stemming let "packaged" match an ERP vendor's "package". */
+export function wordForms(word: string): string[] {
+  const forms = [word];
+  if (word.endsWith("s")) forms.push(word.slice(0, -1));
+  else forms.push(`${word}s`);
+  if (word.endsWith("ing")) {
+    const base = word.slice(0, -3);
+    forms.push(base, `${base}s`, `${base}ment`, `${base}ments`);
+  }
+  return forms;
+}
+
+export function contextKeywords(input: ResolveInput): string[] {
   const own = new Set(nameTokens(input.displayName));
   const words = `${input.description ?? ""} ${input.category ?? ""}`.toLowerCase().match(/[a-z][a-z-]{4,}/g) ?? [];
   return [...new Set(words.filter((word) => !STOPWORDS.has(word) && !own.has(word)))].slice(0, 15);
@@ -163,13 +189,20 @@ export async function verifyDomain(
   if (!named && !GENERIC_TITLE_RE.test(parsed.title.replace(/[^a-z ]/gi, " ").trim())) signals.push(OTHER_TITLE);
   const hostNamed = hostMatchesName(finalHost, input.displayName);
   if (hostNamed) { score += 0.2; signals.push("domain matches name"); }
-  const haystack = `${parsed.description} ${parsed.text}`;
-  const keywordHits = contextKeywords(input).filter((word) => haystack.includes(word)).length;
+  const haystack = ` ${`${parsed.description} ${parsed.text}`.toLowerCase().replace(/[^a-z0-9-]+/g, " ")} `;
+  const keywords = contextKeywords(input);
+  const keywordHits = keywords.filter((word) => wordForms(word).some((form) => haystack.includes(` ${form} `))).length;
   if (keywordHits) { score += Math.min(0.25, keywordHits * 0.06); signals.push(`${keywordHits} context keyword(s)`); }
   if (method !== "manual" && !signals.some((signal) => signal.startsWith("name"))) score = Math.min(score, 0.3);
   // A one-word name ("June", "Volta") verified only by its own domain label could be anyone.
   const generic = coreNameTokens(input.displayName).join("").length <= 6 && coreNameTokens(input.displayName).length === 1;
   if (generic && (method === "guess" || method === "search") && keywordHits === 0) score = Math.min(score, 0.5);
+  // Same name, nothing from the story on the page: a namesake (luminary.com, a digital
+  // agency, for Luminary the estate-planning AI). Offer it in review, never auto-accept.
+  // A remembered ("cache") domain is held to the same bar: older rules memorized namesakes.
+  if (keywords.length && keywordHits === 0 && ["guess", "search", "llm", "cache"].includes(method)) {
+    score = Math.min(score, config.resolve.autoAcceptConfidence - 0.1);
+  }
 
   if (finalHost !== domain) signals.push(`redirects from ${domain}`);
   return { domain: finalHost, method, confidence: Math.round(Math.min(1, score) * 100) / 100, evidenceUrl, signals };

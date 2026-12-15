@@ -1,5 +1,6 @@
 import { expect, test, describe } from "bun:test";
-import { classifyTitle, matchJob } from "../src/lib/roleMatch.ts";
+import { classifyTitle, isPostSales, matchJob } from "../src/lib/roleMatch.ts";
+import { mapAshby } from "../src/fetchers/ats/ashby.ts";
 import { inLocationScope, isNewYorkCity } from "../src/lib/locations.ts";
 import type { JobPosting, SearchProfile } from "../src/types.ts";
 
@@ -89,6 +90,30 @@ describe("location scope (NYC or remote only)", () => {
     expect(inLocationScope({ location: "" })).toBe(false);
   });
 
+  test("remote must be open to the US: country, accents and region-tagged titles count", () => {
+    expect(inLocationScope({ location: "São Paulo", isRemote: true })).toBe(false);
+    expect(inLocationScope({ location: "Chicago, Illinois", isRemote: true, country: "United States" })).toBe(true);
+    expect(inLocationScope({ location: "Remote", isRemote: true, country: "Germany" })).toBe(false);
+    expect(inLocationScope({ location: "Remote (US)", isRemote: true, country: "Canada" })).toBe(true);
+    expect(inLocationScope({ location: "Remote", isRemote: true, title: "Solutions Architect, EMEA" })).toBe(false);
+    expect(inLocationScope({ location: "Remote", isRemote: true, title: "Sales Engineer (Tri-State)" })).toBe(true);
+    expect(inLocationScope({ location: "Riyadh", isRemote: true, title: "Applied AI Architect - KSA" })).toBe(false);
+  });
+
+  test("Ashby hybrid roles aren't remote, and secondary locations count", () => {
+    const [hybridSf, sfAndNyc, remote] = mapAshby("acme", { jobs: [
+      { id: "1", title: "Senior Solutions Engineer", location: "San Francisco", isRemote: true, workplaceType: "Hybrid" },
+      { id: "2", title: "Solutions Architect", location: "San Francisco", secondaryLocations: [{ location: "New York City" }], workplaceType: "Hybrid" },
+      { id: "3", title: "Sales Engineer", location: "Chicago, Illinois", isRemote: true, workplaceType: "Remote", address: { postalAddress: { addressCountry: "United States" } } },
+    ] });
+    expect(hybridSf).toMatchObject({ isRemote: false });
+    expect(matchJob(hybridSf!)).toBeNull();
+    expect(sfAndNyc!.location).toBe("San Francisco; New York City");
+    expect(matchJob(sfAndNyc!)?.role).toBe("solutions-consultant");
+    expect(remote).toMatchObject({ isRemote: true, country: "United States" });
+    expect(matchJob(remote!)?.role).toBe("sales-engineer");
+  });
+
   test("the scope applies even without a profile", () => {
     expect(matchJob(job({ title: "Sales Engineer", location: "Seattle, WA" }))).toBeNull();
     expect(matchJob(job({ title: "Sales Engineer", location: "Remote - US" }))).toMatchObject({ role: "sales-engineer" });
@@ -114,6 +139,27 @@ describe("matchJob (E1/E3)", () => {
     }));
     expect(m?.role).toBe("sales-engineer");
     expect(m?.fitCaveat).toMatch(/coding depth/i);
+  });
+
+  test("pre-sales only: post-sales titles never match", () => {
+    for (const title of [
+      "Solutions Engineer, Implementation & Delivery", "Integrations Solutions Engineer", "Post-Sales Solutions Architect",
+      "Solutions Consultant, Customer Success", "Onboarding Solutions Engineer", "Technical Support Solutions Engineer",
+      "GTM Senior Business Systems Analyst, Pre-Sales",
+    ]) expect(matchJob(job({ title }))).toBeNull();
+    // Team names aren't post-sales markers ("Beneficial Deployments" is a team, not delivery work).
+    expect(matchJob(job({ title: "Applied AI Architect, Beneficial Deployments" }))?.role).toBe("applied-ai");
+    expect(matchJob(job({ title: "Sales Engineer (Pre-Sales)" }))?.role).toBe("sales-engineer");
+  });
+
+  test("a JD that is all delivery and support work is post-sales, whatever the title", () => {
+    const support = "Our Solutions & Support team resolves customer issues. Troubleshoot client configurations, "
+      + "document bugs, own escalations and tickets, and help onboard clients onto our integrations.";
+    expect(isPostSales({ title: "Associate Solutions Engineer", descriptionText: support })).toBe(true);
+    expect(matchJob(job({ title: "Associate Solutions Engineer", descriptionText: support }))).toBeNull();
+    // Selling cues keep a role pre-sales even when it mentions onboarding and integrations.
+    const presales = `${support} Partner with account executives to run demos and proofs of concept through the sales cycle.`;
+    expect(isPostSales({ title: "Solutions Engineer", descriptionText: presales })).toBe(false);
   });
 
   test("product, partnerships and forward-deployed titles never match", () => {

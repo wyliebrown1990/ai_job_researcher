@@ -38,6 +38,7 @@ export function mapWorkable(account: string, data: WorkableResponse, retrievedAt
       team: j.department || undefined,
       location,
       isRemote: j.telecommuting || undefined,
+      country: places.length === 1 ? (j.locations?.[0]?.country ?? j.country) || undefined : undefined,
       employmentType: j.employment_type || undefined,
       publishedDate: (j.published_on ?? j.created_at)?.slice(0, 10),
       url: j.url ?? j.shortlink ?? `https://apply.workable.com/${account}/j/${j.shortcode ?? ""}`,
