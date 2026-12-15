@@ -360,6 +360,11 @@ export class Store {
     return saved;
   }
 
+  /** Saved/applied roles or applications on a company: the user's own research, never auto-moved. */
+  hasRoleActivity(domain: string): boolean {
+    return Boolean(this.db.query("SELECT 1 FROM role_state WHERE domain = ? AND (saved = 1 OR applied = 1) UNION SELECT 1 FROM applications WHERE domain = ? LIMIT 1").get(domain, domain));
+  }
+
   getRoleState(domain: string, externalId: string): RoleState | null {
     const row = this.db.query<{
       domain: string; external_id: string; saved: number; hidden: number; applied: number;
@@ -483,7 +488,8 @@ export class Store {
     const write = this.db.transaction(() => {
       this.db.query("DELETE FROM role_cache WHERE domain = ?").run(domain);
       const insert = this.db.query(
-        "INSERT INTO role_cache (domain, external_id, data, retrieved_at) VALUES (?, ?, ?, ?)",
+        // OR REPLACE: a board that repeats an id must not abort the whole daily run.
+        "INSERT OR REPLACE INTO role_cache (domain, external_id, data, retrieved_at) VALUES (?, ?, ?, ?)",
       );
       for (const job of jobs) insert.run(domain, job.externalId, JSON.stringify(job), job.retrievedAt);
     });
@@ -543,6 +549,11 @@ export class Store {
 
   getNameDomain(name: string): string | undefined {
     return this.db.query<{ domain: string }, [string]>("SELECT domain FROM name_domains WHERE name_key = ?").get(nameKey(name))?.domain;
+  }
+
+  /** Drop a remembered domain that turned out to be someone else's site. */
+  forgetNameDomain(name: string, domain: string): void {
+    this.db.query("DELETE FROM name_domains WHERE name_key = ? AND domain = ?").run(nameKey(name), domain);
   }
 
   rememberNameDomain(name: string, domain: string, method: string, confidence: number): void {

@@ -89,7 +89,7 @@ async function resolveAndIngest(store: Store, candidates: Candidate[]) {
 
 async function maintain(store: Store) {
   const m = await runMaintenance(store, liveResolveDeps());
-  console.log(`🩺 Maintenance: ${m.backlogResolved}/${m.backlogTried} review item(s) resolved · ${m.atsFound}/${m.atsChecked} job board(s) found`);
+  console.log(`🩺 Maintenance: ${m.duplicatesArchived} duplicate(s) archived · ${m.domainsCorrected}/${m.domainsAudited} guessed domain(s) corrected · ${m.backlogResolved}/${m.backlogTried} review item(s) resolved · ${m.atsFound}/${m.atsChecked} job board(s) found`);
 }
 
 async function cmdResolve() {

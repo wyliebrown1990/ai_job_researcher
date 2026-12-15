@@ -9,9 +9,11 @@ Each morning the loop:
 1. **Discovers** newly founded / newly funded AI companies.
 2. **Refreshes** growth signals on companies already tracked.
 3. **Scans** for open technical pre-sales roles (Sales/Solutions Engineer, Solutions
-   Consultant/Architect, Applied AI Consultant, and Director/Head of Sales
-   Engineering or Solutions Consulting) located in **New York City or remote**.
-   Product management, partnerships and forward-deployed roles are excluded.
+   Consultant/Architect, Applied AI Architect/Consultant, and Director/Head of Sales
+   Engineering or Solutions Consulting) located in **New York City or remote in the US**.
+   Post-sales work is excluded even under a pre-sales title (implementation, onboarding,
+   integrations, support, or a JD that is all delivery work with no selling motion), as
+   are product management, partnerships and forward-deployed roles.
 4. **Scores** each company on quantifiable growth — not hype (every claim needs a
    dated source).
 5. **Emails** a curated digest that's a delta on the day before: industry pulse,
@@ -50,7 +52,10 @@ name-based domains → search fallback), reads the job board straight from the
 company's own careers page, and keeps the list healthy: unresolved names are retried
 on a backoff, boardless companies are re-checked weekly, and repeat review items merge.
 Only names it can't verify reach the review queue, with likely domains offered as
-one-click choices. Details in [src/README.md](src/README.md).
+one-click choices. A name already on the watchlist is matched to that company rather
+than resolved again, a same-named site that shares nothing with the story is never
+auto-accepted, and a job board belongs to one company only; maintenance archives any
+company already tracked twice (`duplicateOf`). Details in [src/README.md](src/README.md).
 
 ## Design
 

@@ -8,7 +8,7 @@ import { ingestCandidates } from "../src/ingest.ts";
 import { nameKey } from "../src/lib/identity.ts";
 import { boardMentionsCompany, findBoardRefs, findCareers, findUnreadableAts } from "../src/resolve/careers.ts";
 import { guessDomains, hostMatchesName, resolveDomain, textNamesCompany } from "../src/resolve/domain.ts";
-import { resolveCandidates, resolveCareersFor, runMaintenance, type ResolveDeps } from "../src/resolve/index.ts";
+import { applyCareers, archiveDuplicates, auditGuessedDomains, resolveCandidates, resolveCareersFor, runMaintenance, type ResolveDeps } from "../src/resolve/index.ts";
 import { parseLookup } from "../src/resolve/search.ts";
 import type { Candidate, Company, JobPosting } from "../src/types.ts";
 
@@ -217,6 +217,148 @@ describe("careers discovery (stage 2b)", () => {
   });
 });
 
+const tracked = (domain: string, displayName: string, extra: Partial<Company> = {}): Company => ({
+  domain, displayName, aliases: [displayName], status: "watching", roleWatches: [], evidence: [],
+  firstSeen: "2026-09-01T00:00:00Z", lastUpdated: "2026-09-01T00:00:00Z", sightings: 1, ...extra,
+});
+
+describe("namesakes and companies already tracked", () => {
+  const luminaryStory = { displayName: "Luminary", description: "AI-native estate administration platform that turns estate documents into structured data for wealth advisors.", sources: [] };
+
+  test("a same-named site that shares nothing with the story is never auto-accepted", async () => {
+    const { fetchPage } = web({
+      "https://luminary.ai/": home("Luminary — Digital agency in Australia", "We design websites and digital experiences for Australian brands."),
+    });
+    const r = await resolveDomain(luminaryStory, { fetchPage });
+    expect(r.domain).toBeUndefined();
+    expect(r.candidates[0]?.domain).toBe("luminary.ai");
+  });
+
+  test("generic business words don't count as story context", async () => {
+    const { fetchPage } = web({
+      "https://confido.ai/": home("ConfidoAi | Odoo ERP & GST Accounting Services, Ahmedabad", "Odoo ERP implementation, accounting, finance, sales and operations services. Each package covers GST on goods receipt."),
+    });
+    const r = await resolveDomain({ displayName: "Confido", description: "AI platform that unifies finance, accounting, sales, and operations for consumer packaged goods brands.", sources: [] }, { fetchPage });
+    expect(r.domain).toBeUndefined();
+  });
+
+  test("a known company seen again keeps its domain, even when the guess redirects elsewhere", async () => {
+    const s = store();
+    s.upsertCompany(tracked("rogo.ai", "Rogo"));
+    const { fetchPage } = web({
+      "https://rogo.ai/": { url: "https://rogo.com/", html: home("Rogo | AI for the most ambitious firms in finance", "Generative AI platform for investment banks, private equity and hedge funds.") },
+      "https://rogo.com/": home("Rogo | AI for the most ambitious firms in finance", "Generative AI platform for investment banks, private equity and hedge funds."),
+    });
+    const candidates: Candidate[] = [{ displayName: "Rogo", description: "Generative AI platform purpose-built for investment banks and hedge funds.", sources: [{ url: "https://news.example/rogo", date: "2026-10-01" }] }];
+    await resolveCandidates(s, candidates, { fetchPage, fetchBoard: boards({}) });
+    expect(candidates[0]!.domain).toBe("rogo.ai");
+    expect(ingestCandidates(s, candidates)).toMatchObject({ added: 0, refreshed: 1 });
+  });
+
+  test("the backlog folds a known company's sightings into it instead of resolving afresh", async () => {
+    const s = store();
+    s.upsertCompany(tracked("withluminary.com", "Luminary"));
+    s.addReviewItem({
+      displayName: "Luminary", reason: "no_domain", detail: "x", createdAt: "2026-10-01T00:00:00Z",
+      evidence: [{ claim: "Luminary raised", sourceUrl: "https://news.example/luminary", date: "2026-10-01", primary: false }],
+      context: { description: luminaryStory.description },
+    });
+    const { fetchPage } = web({
+      "https://withluminary.com/": home("AI Estate Planning Software | Luminary", "Luminary turns estate documents into structured data for wealth advisors."),
+      "https://luminary.com/": home("Luminary — Digital agency", "Luminary builds websites."),
+    });
+    const m = await runMaintenance(s, { fetchPage, fetchBoard: boards({}) }, new Date("2026-10-15T00:00:00Z"));
+    expect(m).toMatchObject({ backlogResolved: 1 });
+    expect(s.getCompany("luminary.com")).toBeNull();
+    expect(s.getCompany("withluminary.com")).toMatchObject({ sightings: 2 });
+    expect(s.getNameDomain("Luminary")).toBe("withluminary.com");
+  });
+
+  test("a board another company already reads is not attached to a second one", () => {
+    const s = store();
+    s.upsertCompany(tracked("adaptive.build", "Adaptive", { ats: { provider: "ashby", slug: "adaptive" } }));
+    const other = tracked("adaptive.ai", "Adaptive Agents");
+    s.upsertCompany(other);
+    expect(applyCareers(s, other, { ats: { provider: "ashby", slug: "adaptive" }, jobs: [], source: "slug-guess" })).toBe(false);
+    expect(s.getCompany("adaptive.ai")?.ats).toBeUndefined();
+  });
+
+  test("repairs one company tracked twice, keeping the older record", async () => {
+    const s = store();
+    s.upsertCompany(tracked("alpha-sense.com", "AlphaSense", { ats: { provider: "greenhouse", slug: "alphasense" } }));
+    s.upsertCompany(tracked("alphasense.com", "AlphaSense", { ats: { provider: "greenhouse", slug: "alphasense" }, firstSeen: "2026-09-02T00:00:00Z" }));
+    s.upsertCompany(tracked("cyera.io", "Cyera"));
+    s.upsertCompany(tracked("cyera.com", "Cyera", { firstSeen: "2026-09-02T00:00:00Z" }));
+    s.upsertCompany(tracked("withluminary.com", "Luminary"));
+    s.upsertCompany(tracked("luminary.com", "Luminary", { firstSeen: "2026-10-18T00:00:00Z", domainSource: { method: "guess", confidence: 0.85 } }));
+    s.upsertCompany(tracked("june.ai", "June", { ats: { provider: "ashby", slug: "june" } }));
+    s.upsertCompany(tracked("junebug.com", "Junebug", { ats: { provider: "ashby", slug: "june" }, firstSeen: "2026-09-02T00:00:00Z" }));
+    s.upsertCompany(tracked("onyx.app", "Onyx"));
+    s.upsertCompany(tracked("onyx.security", "Onyx", { firstSeen: "2026-09-02T00:00:00Z" }));
+    const { fetchPage } = web({
+      "https://cyera.io/": { url: "https://www.cyera.com/", html: home("Cyera") },
+      "https://cyera.com/": { url: "https://www.cyera.com/", html: home("Cyera") },
+      "https://onyx.app/": home("Onyx"),
+      "https://onyx.security/": home("Onyx"),
+    });
+    expect(await archiveDuplicates(s, fetchPage)).toBe(3);
+    expect(s.getCompany("alphasense.com")).toMatchObject({ status: "archived", duplicateOf: "alpha-sense.com" });
+    expect(s.getCompany("cyera.com")).toMatchObject({ status: "archived", duplicateOf: "cyera.io" });
+    expect(s.getCompany("luminary.com")).toMatchObject({ status: "archived", duplicateOf: "withluminary.com" });
+    expect(s.getNameDomain("Luminary")).toBe("withluminary.com");
+    // A different company that took a guessed board loses the board, not its record.
+    expect(s.getCompany("junebug.com")).toMatchObject({ status: "watching" });
+    expect(s.getCompany("junebug.com")?.ats).toBeUndefined();
+    // Same name, separate sites, neither a guess: left alone (E4).
+    expect(s.getCompany("onyx.security")?.status).toBe("watching");
+  });
+});
+
+describe("auditing domains accepted from a name guess", () => {
+  const leela = { description: "AI compliance automation platform building an automated compliance workforce for regulated fintech firms.", domainSource: { method: "guess" as const, confidence: 0.85 } };
+  const site: Site = {
+    "https://leela.ai/": home("Leela AI | Computer vision for manufacturing", "Leela AI watches production lines with cameras."),
+    "https://withleela.com/": home("Leela | Compliance programs for fintechs", "Leela builds and runs compliance programs for regulated fintech firms with an automated compliance workforce."),
+    "https://stuut.ai/": home("Stuut | AI agents for accounts receivable", "Stuut automates accounts receivable collections."),
+  };
+  const deps = (): ResolveDeps => ({ fetchPage: web(site).fetchPage, fetchBoard: boards({}), search: async () => [{ url: "https://withleela.com/", method: "llm" }] });
+
+  test("a namesake domain moves to the verified site; a sound one is just marked audited", async () => {
+    const s = store();
+    s.upsertCompany(tracked("leela.ai", "Leela", leela));
+    s.upsertCompany(tracked("stuut.ai", "Stuut", { description: "AI agents that automate accounts receivable collections.", domainSource: { method: "guess", confidence: 0.85 } }));
+    expect(await auditGuessedDomains(s, deps(), new Date("2026-10-18T00:00:00Z"))).toEqual({ audited: 2, corrected: 1 });
+    expect(s.getCompany("leela.ai")).toMatchObject({ status: "archived", duplicateOf: "withleela.com" });
+    expect(s.getCompany("withleela.com")).toMatchObject({ displayName: "Leela", status: "watching", domainSource: { method: "llm" } });
+    expect(s.getNameDomain("Leela")).toBe("withleela.com");
+    expect(s.getCompany("stuut.ai")).toMatchObject({ status: "watching", domainSource: { auditedAt: "2026-10-18T00:00:00.000Z" } });
+    // Audited once: the next run doesn't re-check.
+    expect((await auditGuessedDomains(s, deps())).audited).toBe(0);
+  });
+
+  test("never moves a company the user has curated", async () => {
+    const s = store();
+    s.upsertCompany(tracked("leela.ai", "Leela", { ...leela, pinned: true }));
+    await auditGuessedDomains(s, deps());
+    expect(s.getCompany("leela.ai")?.status).toBe("watching");
+    expect(s.getCompany("withleela.com")).toBeNull();
+  });
+
+  test("with no verifiable alternative the company goes back to review", async () => {
+    const s = store();
+    s.upsertCompany(tracked("leela.ai", "Leela", leela));
+    s.rememberNameDomain("Leela", "leela.ai", "guess", 0.85); // memorized by older, looser rules
+    const noSearch = { ...deps(), search: async () => [] };
+    await auditGuessedDomains(s, noSearch);
+    expect(s.getCompany("leela.ai")?.status).toBe("archived");
+    expect(s.getNameDomain("Leela")).toBeUndefined();
+    expect(s.openReviewRows()[0]?.item).toMatchObject({ displayName: "Leela", reason: "no_domain" });
+    // The backlog retry must not walk straight back to the rejected domain.
+    await runMaintenance(s, noSearch);
+    expect(s.openReviewRows().map((row) => row.item.displayName)).toContain("Leela");
+  });
+});
+
 describe("review queue upkeep (stage 4)", () => {
   test("repeat sightings merge into one item instead of piling up", () => {
     const s = store();
@@ -322,6 +464,15 @@ describe("new board readers and search parsing", () => {
     expect(w[0]).toMatchObject({ externalId: "AB1", title: "Sales Engineer", location: "New York, NY, United States" });
     const r = mapRippling("acme", [{ uuid: "u1", name: "Solutions Consultant", workLocation: { label: "Remote (US)" }, department: { label: "Sales" } }]);
     expect(r[0]).toMatchObject({ externalId: "u1", title: "Solutions Consultant", location: "Remote (US)", isRemote: true, team: "Sales" });
+  });
+
+  test("merges Rippling's one-row-per-location listings into one posting", () => {
+    const r = mapRippling("comp-ai", [
+      { uuid: "u1", name: "Sales Engineer", workLocation: { label: "Aventura, FL" } },
+      { uuid: "u1", name: "Sales Engineer", workLocation: { label: "New York, NY" } },
+    ]);
+    expect(r).toHaveLength(1);
+    expect(r[0]!.location).toBe("Aventura, FL; New York, NY");
   });
 
   test("parses the website lookup answer", () => {

@@ -74,9 +74,27 @@ Rippling); a guessed board slug is used only if its postings mention the company
 1/3/7/14/30-day backoff, re-checks boardless companies weekly, and re-detects boards
 that keep failing. Repeat review items merge instead of duplicating.
 
+Guarding against duplicates and namesakes: a name already on the watchlist resolves to
+that company when its site still verifies against the new story (so `rogo.ai` isn't
+re-added as `rogo.com`). Story context is matched on whole words, ignoring generic
+business vocabulary, and a guessed/searched domain with no story overlap is capped
+below auto-accept. A board already read by another company is never attached to a
+second one. Maintenance archives existing duplicates (same board, or same name plus a
+redirect or a guessed domain), keeping the older record and setting `duplicateOf`. It
+also re-checks, once each (15 per run), domains accepted from a guess or search under
+the current rules: one that no longer verifies moves to the verified site or goes back
+to review, and its remembered name→domain entry is dropped. Pinned, annotated, or
+saved/applied companies are never moved automatically.
+
+Role scope: `config.locationScope` keeps NYC and US-open remote roles (Ashby's
+`workplaceType` decides remote — its `isRemote` flag is also set on hybrid roles — and
+secondary locations and the stated country count). `config.postSales` drops post-sales
+work under pre-sales titles. `bun run scripts/eval-roles.ts --live --near` re-runs the
+matcher over every tracked board to check changes against real postings.
+
 Search fallback: `BRAVE_SEARCH_API_KEY` (optional) enables Brave Search; otherwise a
 short Claude web-search call (`AJR_RESOLVE_MODEL`, default `claude-opus-5-5`, low effort,
-capped at `config.resolve.maxSearchLookupsPerRun` per run). Set `AJR_RESOLVE_WITH_LLM=0`
+up to 6 searches per lookup since news rarely links the site; lookups capped at `config.resolve.maxSearchLookupsPerRun` per run). Set `AJR_RESOLVE_WITH_LLM=0`
 to turn the Claude fallback off.
 
 **Still deferred to the LLM:** semantic body-level role fit and richer
